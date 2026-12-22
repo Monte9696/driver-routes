@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Driver Route Confirmation</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #1a2332;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --success: #10b981;
+      --border: #2d3748;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 16px;
+      min-height: 100vh;
+    }
+    .container { max-width: 480px; margin: 0 auto; }
+    header { text-align: center; margin-bottom: 24px; }
+    header h1 { font-size: 1.5rem; font-weight: 600; margin-bottom: 4px; }
+    header p { color: var(--muted); font-size: 0.9rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    .driver-name { font-size: 1.4rem; font-weight: 700; margin-bottom: 4px; }
+    .driver-code { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .row:last-child { border-bottom: none; }
+    .label {
+      color: var(--muted);
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .value { font-weight: 500; text-align: right; max-width: 60%; }
+    .accept-btn {
+      width: 100%;
+      padding: 16px;
+      font-size: 1.1rem;
+      font-weight: 600;
+      background: var(--accent);
+      color: white;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    .accept-btn:hover { background: var(--accent-hover); }
+    .accept-btn:disabled { background: var(--success); cursor: default; }
+    .status {
+      text-align: center;
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 8px;
+      font-weight: 500;
+      display: none;
+    }
+    .status.success {
+      background: rgba(16, 185, 129, 0.15);
+      color: var(--success);
+      display: block;
+    }
+    .error { text-align: center; color: #f87171; padding: 40px 20px; }
+    .loading { text-align: center; color: var(--muted); padding: 40px 20px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Your Route</h1>
+      <p id="date-display">Loading...</p>
+    </header>
+    <div id="content">
+      <div class="loading">Loading your route...</div>
+    </div>
+  </div>
+
+  <script>
+    // ============================================================
+    // ONE-TIME SETUP — paste your two URLs below
+    // ============================================================
+    const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSVtemlc8jIXiLCSLF4iaCK-blZuem3r0bdZG1MEudVJ7cu6oLw0HZCJlMxvM8pZwwxpf1Yv6wKFCru/pub?gid=0&single=true&output=csv";
+    const ACCEPT_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbwVFDpCLBv1mQSaQdJslc-jnLn25e9SDbvWXOf0TzKCIYMVyhudvdHN-Lq1zyvESUeluQ/exec";
+
+    function getDriverId() {
+      const params = new URLSearchParams(window.location.search);
+      return (params.get("id") || params.get("driver") || "").toUpperCase();
+    }
+
+    function parseCSV(text) {
+      const lines = text.trim().split(/\r?\n/);
+      if (lines.length < 2) return [];
+      const headers = lines[0].split(",").map(h => h.trim().replace(/^"|"$/g, ""));
+      return lines.slice(1).map(line => {
+        const values = [];
+        let current = "";
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+          const c = line[i];
+          if (c === '"') inQuotes = !inQuotes;
+          else if (c === "," && !inQuotes) {
+            values.push(current.trim().replace(/^"|"$/g, ""));
+            current = "";
+          } else current += c;
+        }
+        values.push(current.trim().replace(/^"|"$/g, ""));
+        const obj = {};
+        headers.forEach((h, i) => obj[h] = values[i] || "");
+        return obj;
+      }).filter(r => r["Driver ID"] || r.id);
+    }
+
+    function formatTime(val) {
+      if (!val) return "—";
+      // Handles both "2026-12-23 05:00:00" and already-formatted times
+      const d = new Date(val.replace(" ", "T"));
+      if (isNaN(d)) return val;
+      return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    }
+
+    async function loadRoutes() {
+      if (!SHEET_CSV_URL || SHEET_CSV_URL.includes("PASTE_YOUR")) {
+        throw new Error("Routes Sheet URL not configured");
+      }
+      const response = await fetch(SHEET_CSV_URL + "&t=" + Date.now());
+      if (!response.ok) throw new Error("Could not load sheet");
+      return parseCSV(await response.text());
+    }
+
+    async function logAcceptance(payload) {
+      if (!ACCEPT_WEBHOOK_URL || ACCEPT_WEBHOOK_URL.includes("PASTE_YOUR")) return;
+      try {
+        await fetch(ACCEPT_WEBHOOK_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify(payload)
+        });
+      } catch (e) {
+        console.warn("Could not log acceptance", e);
+      }
+    }
+
+    async function render() {
+      const id = getDriverId();
+      const content = document.getElementById("content");
+      const dateDisplay = document.getElementById("date-display");
+
+      let routes;
+      try {
+        routes = await loadRoutes();
+      } catch (err) {
+        content.innerHTML = `<div class="error"><p>Could not load route data.</p><p style="margin-top:8px;font-size:0.9rem;">Check that the Google Sheet is published as CSV.</p></div>`;
+        dateDisplay.textContent = "";
+        return;
+      }
+
+      const route = routes.find(r => ((r["Driver ID"] || r.id || "").toUpperCase() === id));
+
+      if (!id || !route) {
+        content.innerHTML = `<div class="error"><p>No route found for this link.</p><p style="margin-top:8px;font-size:0.9rem;">Please use the unique link from dispatch.</p></div>`;
+        dateDisplay.textContent = "";
+        return;
+      }
+
+      const driverId = route["Driver ID"] || route.id;
+      const name = route["Driver Name"] || route.name || "";
+      const load = route["Load #"] || route.load || "";
+      const tmw = route["TMW #"] || route.tmw || "";
+      const customer = route["Customer"] || route.customer || "";
+      const city = route["City, State"] || route.city || "";
+      const appt = formatTime(route["Appt Time"] || route.deliveryAppt);
+      const leaveBy = formatTime(route["Leave By"] || route.dispatchTime);
+
+      const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+      dateDisplay.textContent = today;
+
+      const acceptedKey = "accepted_" + driverId + "_" + new Date().toDateString();
+      const alreadyAccepted = localStorage.getItem(acceptedKey);
+
+      content.innerHTML = `
+        <div class="card">
+          <div class="driver-name">${name}</div>
+          <div class="driver-code">${driverId}</div>
+          <div class="row"><span class="label">Load #</span><span class="value">${load || "—"}</span></div>
+          <div class="row"><span class="label">TMW #</span><span class="value">${tmw || "—"}</span></div>
+          <div class="row"><span class="label">Customer</span><span class="value">${customer || "—"}</span></div>
+          <div class="row"><span class="label">City, State</span><span class="value">${city || "—"}</span></div>
+          <div class="row"><span class="label">Appt Time</span><span class="value">${appt}</span></div>
+          <div class="row"><span class="label">Leave By</span><span class="value">${leaveBy}</span></div>
+        </div>
+        <button id="accept-btn" class="accept-btn" ${alreadyAccepted ? "disabled" : ""}>
+          ${alreadyAccepted ? "Accepted ✓" : "Accept Route"}
+        </button>
+        <div id="status" class="status ${alreadyAccepted ? "success" : ""}">
+          ${alreadyAccepted ? "You have confirmed this route today." : ""}
+        </div>
+      `;
+
+      const btn = document.getElementById("accept-btn");
+      const status = document.getElementById("status");
+
+      if (btn && !alreadyAccepted) {
+        btn.addEventListener("click", async () => {
+          const now = new Date();
+          localStorage.setItem(acceptedKey, now.toISOString());
+          btn.disabled = true;
+          btn.textContent = "Accepted ✓";
+          status.classList.add("success");
+          status.textContent = "Route accepted at " + now.toLocaleTimeString();
+          status.style.display = "block";
+
+          await logAcceptance({
+            id: driverId,
+            name: name,
+            acceptedAt: now.toISOString(),
+            localTime: now.toLocaleString(),
+            load: load,
+            customer: customer
+          });
+        });
+      }
+    }
+
+    render();
+  </script>
+</body>
+</html>
