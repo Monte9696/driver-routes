@@ -51,6 +51,13 @@
       letter-spacing: 0.5px;
     }
     .value { font-weight: 500; text-align: right; max-width: 60%; }
+    .notes {
+      background: #111827;
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      margin-top: 8px;
+    }
     .accept-btn {
       width: 100%;
       padding: 16px;
@@ -145,9 +152,10 @@
 
     function formatTime(val) {
       if (!val) return "—";
-      // Handles both "2026-12-23 05:00:00" and already-formatted times
-      const d = new Date(val.replace(" ", "T"));
-      if (isNaN(d)) return val;
+      const s = String(val).trim();
+      if (!s || s.toUpperCase() === "TBD" || s.includes("TBD")) return s;
+      const d = new Date(s.replace(" ", "T"));
+      if (isNaN(d.getTime())) return s;
       return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
     }
 
@@ -188,22 +196,17 @@
         return;
       }
 
-      const route = routes.find(r => ((r["Driver ID"] || r.id || "").toUpperCase() === id));
+      const stops = routes.filter(r => ((r["Driver ID"] || r.id || "").toUpperCase() === id));
 
-      if (!id || !route) {
+      if (!id || stops.length === 0) {
         content.innerHTML = `<div class="error"><p>No route found for this link.</p><p style="margin-top:8px;font-size:0.9rem;">Please use the unique link from dispatch.</p></div>`;
         dateDisplay.textContent = "";
         return;
       }
 
-      const driverId = route["Driver ID"] || route.id;
-      const name = route["Driver Name"] || route.name || "";
-      const load = route["Load #"] || route.load || "";
-      const tmw = route["TMW #"] || route.tmw || "";
-      const customer = route["Customer"] || route.customer || "";
-      const city = route["City, State"] || route["City State"] || route.city || route["City"] || "";
-      const appt = formatTime(route["Appt Time"] || route.deliveryAppt);
-      const leaveBy = formatTime(route["Leave By"] || route.dispatchTime);
+      const first = stops[0];
+      const driverId = first["Driver ID"] || first.id;
+      const name = first["Driver Name"] || first.name || "";
 
       const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
       dateDisplay.textContent = today;
@@ -211,17 +214,36 @@
       const acceptedKey = "accepted_" + driverId + "_" + new Date().toDateString();
       const alreadyAccepted = localStorage.getItem(acceptedKey);
 
+      const stopsHtml = stops.map((route, index) => {
+        const load = route["Load #"] || route.load || "";
+        const tmw = route["TMW #"] || route.tmw || "";
+        const customer = route["Customer"] || route.customer || "";
+        const city = route["City, State"] || route["City State"] || route.city || route["City"] || "";
+        const appt = formatTime(route["Appt Time"] || route.deliveryAppt);
+        const leaveBy = formatTime(route["Leave By"] || route.dispatchTime);
+        const notes = route["Notes"] || route.notes || route["Note"] || "";
+        const stopLabel = route["Stop"] || route.stop || (stops.length > 1 ? `Stop ${index + 1}` : "");
+
+        return `
+          <div class="card">
+            ${stopLabel ? `<div style="font-weight:600;margin-bottom:8px;color:#93c5fd;">${stopLabel}</div>` : ""}
+            <div class="row"><span class="label">Load #</span><span class="value">${load || "—"}</span></div>
+            <div class="row"><span class="label">TMW #</span><span class="value">${tmw || "—"}</span></div>
+            <div class="row"><span class="label">Customer</span><span class="value">${customer || "—"}</span></div>
+            <div class="row"><span class="label">City, State</span><span class="value">${city || "—"}</span></div>
+            <div class="row"><span class="label">Appt Time</span><span class="value">${appt}</span></div>
+            <div class="row"><span class="label">Leave By</span><span class="value">${leaveBy}</span></div>
+            ${notes ? `<div class="notes"><strong>Notes:</strong> ${notes}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+
       content.innerHTML = `
-        <div class="card">
+        <div class="card" style="margin-bottom:12px;">
           <div class="driver-name">${name}</div>
           <div class="driver-code">${driverId}</div>
-          <div class="row"><span class="label">Load #</span><span class="value">${load || "—"}</span></div>
-          <div class="row"><span class="label">TMW #</span><span class="value">${tmw || "—"}</span></div>
-          <div class="row"><span class="label">Customer</span><span class="value">${customer || "—"}</span></div>
-          <div class="row"><span class="label">City, State</span><span class="value">${city || "—"}</span></div>
-          <div class="row"><span class="label">Appt Time</span><span class="value">${appt}</span></div>
-          <div class="row"><span class="label">Leave By</span><span class="value">${leaveBy}</span></div>
         </div>
+        ${stopsHtml}
         <button id="accept-btn" class="accept-btn" ${alreadyAccepted ? "disabled" : ""}>
           ${alreadyAccepted ? "Accepted ✓" : "Accept Route"}
         </button>
@@ -248,8 +270,8 @@
             name: name,
             acceptedAt: now.toISOString(),
             localTime: now.toLocaleString(),
-            load: load,
-            customer: customer
+            load: stops.map(s => s["Load #"] || "").filter(Boolean).join(", "),
+            customer: stops.map(s => s["Customer"] || "").filter(Boolean).join(", ")
           });
         });
       }
