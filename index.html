@@ -93,6 +93,7 @@
     <header>
       <h1>Your Route</h1>
       <p id="date-display">Loading...</p>
+    <!-- v3 route-date -->
     </header>
     <div id="content">
       <div class="loading">Loading your route...</div>
@@ -209,14 +210,29 @@
       const name = first["Driver Name"] || first.name || "";
 
       // Use the appointment date from the first stop as the route date
+      function parseRouteDate(raw) {
+        if (!raw) return null;
+        const s = String(raw).trim();
+        if (!s || s.toUpperCase().includes("TBD")) return null;
+
+        // Try ISO-like: 2026-12-24 07:00:00 or 2026-12-24T07:00:00
+        let d = new Date(s.replace(" ", "T"));
+        if (!isNaN(d.getTime())) return d;
+
+        // Try MM/DD/YYYY or MM/DD/YYYY HH:MM
+        const m = s.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+        if (m) {
+          d = new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2]));
+          if (!isNaN(d.getTime())) return d;
+        }
+        return null;
+      }
+
       function getRouteDateKey(stops) {
         for (const s of stops) {
-          const raw = s["Appt Time"] || s.deliveryAppt || "";
-          if (!raw) continue;
-          const d = new Date(String(raw).replace(" ", "T"));
-          if (!isNaN(d.getTime())) {
-            return d.toDateString(); // e.g. "Thu Dec 24 2026"
-          }
+          const raw = s["Appt Time"] || s.deliveryAppt || s["Appt"] || "";
+          const d = parseRouteDate(raw);
+          if (d) return d.toDateString();
         }
         return new Date().toDateString(); // fallback
       }
